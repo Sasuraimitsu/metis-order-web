@@ -317,14 +317,54 @@
     var meta = T.categoryMeta(catKey);
     var head = '<div class="cat-section"><div class="cat-heading" style="background:' + (meta.tint || 'var(--color-brand-marine-tint)') + '">' +
       esc(meta[state.lang] || meta.ja) + '</div>';
-    var note = state.categoryNotes[catKey];
+    // A13-3：カテゴリ注意書きは元カテゴリ基準。養殖鮮魚は鮮魚の注記を引き継ぐ。
+    var note = state.categoryNotes[catKey] || (catKey === '養殖鮮魚' ? state.categoryNotes['鮮魚'] : null);
     if (note && (note.ja || note.en)) {
       head += '<div class="cat-note"><span class="cat-note__icon">▲</span><span>' + esc(state.lang === 'en' ? (note.en || note.ja) : (note.ja || note.en)) + '</span></div>';
     }
+    // A13：サイズバリアントはまとめカード（variantGroup）、それ以外は単品カード。
     var cards = '<div class="card-grid">';
-    for (var i = 0; i < items.length; i++) { cards += cardHtml(items[i]); }
+    var built = buildCards_(items);
+    for (var i = 0; i < built.length; i++) {
+      cards += (built[i].kind === 'group') ? variantCardHtml(built[i].g.members) : cardHtml(built[i].p);
+    }
     cards += '</div>';
     return head + cards + '</div>';
+  }
+
+  // 表示単位のカードを「単品」と「サイズまとめ（variantGroup）」に振り分ける（順序保持）。
+  function buildCards_(items) {
+    var order = [], groups = {};
+    for (var i = 0; i < items.length; i++) {
+      var p = items[i];
+      var vg = String(p['variantGroup'] || '');
+      if (!vg) { order.push({ kind: 'single', p: p }); continue; }
+      if (!groups[vg]) { groups[vg] = { members: [] }; order.push({ kind: 'group', g: groups[vg] }); }
+      groups[vg].members.push(p);
+    }
+    return order.map(function (o) {
+      return (o.kind === 'group' && o.g.members.length === 1) ? { kind: 'single', p: o.g.members[0] } : o;
+    });
+  }
+
+  // サイズまとめカード（サイズ選択UI）。選択で価格・在庫バッジ・追加ボタンを差し替える。
+  function variantCardHtml(members) {
+    var first = members[0];
+    var meta = T.categoryMeta(catKeyOf(first));
+    var plate = plateInner(first, 'card__plate-glyph');
+    var nameEn = first.name_en ? '<div class="card__name-en">' + esc(first.name_en) + '</div>' : '';
+    var options = members.map(function (p, i) {
+      var so = (p.stockTracked && p['売切れ']) ? ' (' + T.t('soldOut', state.lang) + ')' : '';
+      var szLabel = (p.size ? p.size : ('#' + (i + 1))) + '  ' + money(p.price_value_USD) + so;
+      return '<option value="' + esc(p['商品ID']) + '">' + esc(szLabel) + '</option>';
+    }).join('');
+    return '<div class="card card--variant" data-id="' + esc(first['商品ID']) + '">' +
+      '<div class="card__plate" data-open="' + esc(first['商品ID']) + '" data-cat="' + esc(catKeyOf(first)) + '" data-glyphcls="card__plate-glyph" style="background:' + (meta.tint || 'var(--color-brand-marine-tint)') + '">' +
+      plate + '<span class="card__badge" data-vgbadge></span></div>' +
+      '<div class="card__name-ja" data-open="' + esc(first['商品ID']) + '">' + esc(displayName(first)) + '</div>' + nameEn +
+      '<div class="card__variant-sel"><label class="card__variant-label">' + esc(T.t('chooseSize', state.lang)) + '</label>' +
+      '<select class="card__variant-select" data-vgselect>' + options + '</select></div>' +
+      '<div data-vgprice></div><div data-vgaction></div></div>';
   }
 
   function cardHtml(p) {
@@ -334,15 +374,30 @@
     var badge = stockBadgeHtml(p);
     var nameEn = p.name_en ? '<div class="card__name-en">' + esc(p.name_en) + '</div>' : '';
     var spec = specLine(p);
-    var priceUnit = '<span class="unit"> / ' + esc(T.unit(p.order_unit, state.lang)) + '</span>';
-    var price = '<div class="card__price"><span class="card__price-underline">' + money(p.price_value_USD) + '</span>' + priceUnit + '</div>';
     var action = cardActionHtml(p, soldout);
     return '<div class="card' + (soldout ? ' is-soldout' : '') + '" data-id="' + esc(p['商品ID']) + '">' +
       '<div class="card__plate" data-open="' + esc(p['商品ID']) + '" data-cat="' + esc(catKeyOf(p)) + '" data-glyphcls="card__plate-glyph" style="background:' + (meta.tint || 'var(--color-brand-marine-tint)') + '">' +
       plate + (badge ? '<span class="card__badge">' + badge + '</span>' : '') + '</div>' +
       '<div class="card__name-ja" data-open="' + esc(p['商品ID']) + '">' + esc(displayName(p)) + '</div>' + nameEn +
       (spec ? '<div class="card__spec">' + esc(spec) + '</div>' : '') +
-      price + action + '</div>';
+      minFromHtml(p) + priceBlockHtml(p) + action + '</div>';
+  }
+
+  // A13：価格ブロック。実重量待ち（kg単価×個数）は「$X / kg」＋「重量は出荷時確定」注記。
+  function priceBlockHtml(p) {
+    if (isEstimate(p)) {
+      return '<div class="card__price"><span class="card__price-underline">' + money(p.price_value_USD) + '</span>' +
+        '<span class="unit"> / kg</span></div>' +
+        '<div class="est-note">' + esc(T.t('finalWeight', state.lang)) + '</div>';
+    }
+    return '<div class="card__price"><span class="card__price-underline">' + money(p.price_value_USD) + '</span>' +
+      '<span class="unit"> / ' + esc(unitLabel(p, state.lang)) + '</span></div>';
+  }
+
+  // A13-4/#5：最低数量表記（「最低〇匹から」）を出す商品のみ。
+  function minFromHtml(p) {
+    if (!p['最低数量表記'] || !minQtyOf(p)) { return ''; }
+    return '<div class="card__minfrom">' + esc(T.t('minFrom', state.lang, { n: minQtyOf(p), unit: unitLabel(p, state.lang) })) + '</div>';
   }
 
   function displayName(p) {
@@ -378,12 +433,13 @@
       if (soldout) {
         return '<button type="button" class="btn btn--sm" disabled>' + esc(T.t('soldOut', state.lang)) + '</button>';
       }
-      var step = T.unitIsDecimal(p.order_unit) ? 0.5 : 1;
-      var unit = T.unit(p.order_unit, state.lang);
+      var step = stepOf(p);
+      var init = floorQty(p);
+      var unit = unitLabel(p, state.lang);
       return '<div class="card__add">' +
         '<div class="stepper" data-step="' + step + '">' +
         '<button type="button" class="stepper__btn" data-act="dec">−</button>' +
-        '<input class="stepper__val num" data-qty type="text" inputmode="decimal" value="' + step + '" />' +
+        '<input class="stepper__val num" data-qty type="text" inputmode="decimal" value="' + init + '" />' +
         '<button type="button" class="stepper__btn" data-act="inc">＋</button>' +
         '<span class="stepper__unit">' + esc(unit) + '</span></div>' +
         '<button type="button" class="btn btn--order btn--sm" data-add="' + esc(p['商品ID']) + '">' + esc(T.t('add', state.lang)) + '</button>' +
@@ -394,14 +450,18 @@
   }
 
   function bindCardEvents(host) {
-    // 詳細を開く
+    // 詳細を開く（単品・まとめ共通）
     host.querySelectorAll('[data-open]').forEach(function (el) {
       el.addEventListener('click', function () { openDetail(el.getAttribute('data-open')); });
     });
-    // ステッパ
-    host.querySelectorAll('.stepper').forEach(function (st) { bindStepper(st, findProductById(st.closest('.card').getAttribute('data-id'))); });
-    // 追加
+    // ステッパ（まとめカードは bindVariantCards_ が担当するので除外）
+    host.querySelectorAll('.stepper').forEach(function (st) {
+      if (st.closest('.card--variant')) { return; }
+      bindStepper(st, findProductById(st.closest('.card').getAttribute('data-id')));
+    });
+    // 追加（まとめカードは除外）
     host.querySelectorAll('[data-add]').forEach(function (btn) {
+      if (btn.closest('.card--variant')) { return; }
       btn.addEventListener('click', function () {
         var p = findProductById(btn.getAttribute('data-add'));
         var st = btn.parentNode.querySelector('.stepper');
@@ -410,9 +470,45 @@
         toast('success', T.t('add', state.lang) + ' ✓ ' + esc(displayName(p)));
       });
     });
-    // 予約
+    // 予約（まとめカードは除外・まとめ側で処理）
     host.querySelectorAll('[data-reserve]').forEach(function (btn) {
+      if (btn.closest('.card--variant')) { return; }
       btn.addEventListener('click', function () { doReserve(findProductById(btn.getAttribute('data-reserve'))); });
+    });
+    // サイズまとめカードのサイズ選択・追加
+    bindVariantCards_(host);
+  }
+
+  // サイズまとめカード：選択に応じて価格/在庫バッジ/追加ボタンを差し替え、追加を選択サイズで行う。
+  function bindVariantCards_(host) {
+    host.querySelectorAll('.card--variant').forEach(function (card) {
+      var select = card.querySelector('[data-vgselect]');
+      var priceHost = card.querySelector('[data-vgprice]');
+      var actionHost = card.querySelector('[data-vgaction]');
+      var badgeHost = card.querySelector('[data-vgbadge]');
+      function renderSel() {
+        var p = findProductById(select.value);
+        if (!p) { return; }
+        var soldout = !!(p.stockTracked && p['売切れ']);
+        priceHost.innerHTML = priceBlockHtml(p);
+        if (badgeHost) { badgeHost.innerHTML = stockBadgeHtml(p); }
+        actionHost.innerHTML = cardActionHtml(p, soldout);
+        var st = actionHost.querySelector('.stepper');
+        if (st) { bindStepper(st, p); }
+        var addBtn = actionHost.querySelector('[data-add]');
+        if (addBtn) {
+          addBtn.addEventListener('click', function () {
+            var stp = actionHost.querySelector('.stepper');
+            var qty = clampQty(p, parseFloat(stp.querySelector('[data-qty]').value));
+            addToCart(p, qty);
+            toast('success', T.t('add', state.lang) + ' ✓ ' + esc(displayName(p)));
+          });
+        }
+        var rBtn = actionHost.querySelector('[data-reserve]');
+        if (rBtn) { rBtn.addEventListener('click', function () { doReserve(p); }); }
+      }
+      select.addEventListener('change', renderSel);
+      renderSel();
     });
   }
 
@@ -428,9 +524,12 @@
   }
 
   function clampQty(p, v) {
-    var step = T.unitIsDecimal(p.order_unit) ? 0.5 : 1;
-    if (!isFinite(v) || v < step) { v = step; }
-    if (!T.unitIsDecimal(p.order_unit)) { v = Math.round(v); }
+    // A13-4：下限＝ステップと最低注文数量の大きい方（マイナス/未満は不可）。上限＝在庫残数。
+    var floor = floorQty(p);
+    var decimal = T.unitIsDecimal(p['注文単位'] || p.order_unit);
+    if (!isFinite(v) || v < floor) { v = floor; }
+    if (!decimal) { v = Math.round(v); }
+    if (v < floor) { v = floor; }
     if (p.stockTracked && typeof p['残数'] === 'number' && v > p['残数']) { v = p['残数']; }
     return v;
   }
@@ -460,7 +559,9 @@
       (p.origin ? '<span>' + esc(p.origin) + '</span>' : '') + (p.size ? '<span>' + esc(p.size) + '</span>' : '') +
       '</div>' +
       '<div class="detail__price"><span class="card__price-underline">' + money(p.price_value_USD) + '</span>' +
-      '<span class="unit"> / ' + esc(T.unit(p.order_unit, state.lang)) + '</span></div>' +
+      '<span class="unit"> / ' + esc(isEstimate(p) ? 'kg' : unitLabel(p, state.lang)) + '</span></div>' +
+      (isEstimate(p) ? '<div class="est-note">' + esc(T.t('finalWeight', state.lang)) + '</div>' : '') +
+      minFromHtml(p) +
       '<div style="margin-top:var(--space-2)">' + stockBadgeHtml(p) + '</div>' +
       (note && (note.ja || note.en) ? '<div class="cat-note" style="margin-top:var(--space-3)"><span class="cat-note__icon">▲</span><span>' +
         esc(state.lang === 'en' ? (note.en || note.ja) : (note.ja || note.en)) + '</span></div>' : '') +
@@ -491,12 +592,13 @@
   function detailActionHtml(p, soldout) {
     if (state.round && state.round.canOrder) {
       if (soldout) { return '<div class="detail__row"><button type="button" class="btn" disabled>' + esc(T.t('soldOut', state.lang)) + '</button></div>'; }
-      var step = T.unitIsDecimal(p.order_unit) ? 0.5 : 1;
+      var step = stepOf(p);
+      var init = floorQty(p);
       return '<div class="detail__row"><div class="stepper" data-step="' + step + '">' +
         '<button type="button" class="stepper__btn" data-act="dec">−</button>' +
-        '<input class="stepper__val num" data-qty type="text" inputmode="decimal" value="' + step + '" />' +
+        '<input class="stepper__val num" data-qty type="text" inputmode="decimal" value="' + init + '" />' +
         '<button type="button" class="stepper__btn" data-act="inc">＋</button>' +
-        '<span class="stepper__unit">' + esc(T.unit(p.order_unit, state.lang)) + '</span></div></div>' +
+        '<span class="stepper__unit">' + esc(unitLabel(p, state.lang)) + '</span></div></div>' +
         '<button type="button" class="btn btn--order btn--lg" data-add="1">' + esc(T.t('addToCart', state.lang)) + '</button>';
     }
     return '<button type="button" class="btn btn--reserve btn--lg" data-reserve="1">' + esc(T.t('reserve', state.lang)) + '</button>';
@@ -507,14 +609,56 @@
   // ---------------------------------------------------------------------------
   function addToCart(p, qty) {
     var id = p['商品ID'];
-    state.cart[id] = { p: p, qty: qty };
+    var prevMemo = (state.cart[id] && state.cart[id].memo) || '';
+    state.cart[id] = { p: p, qty: qty, memo: prevMemo };
     updateCartBar();
   }
   function removeFromCart(id) { delete state.cart[id]; if (state.view === 'cart') { renderCart(); } updateCartBar(); }
   function cartItems() { return Object.keys(state.cart).map(function (id) { return state.cart[id]; }); }
-  // ★合計は「行ごとに round2 → 合計」の順（サーバ 30_order.gs の合計計算と一致・D1-06。小数数量の1¢差を防ぐ）
-  function cartTotal() { var s = 0; cartItems().forEach(function (c) { s += round2(c.qty * c.p.price_value_USD); }); return round2(s); }
+  // A13-2：合計を「確定分」と「目安分（実重量待ち）」に分ける。目安重量が無い実重量待ちは数値化せず注記のみ。
+  //   各行は round2 してから合算（サーバ 30_order.gs と一致・D1-06。小数数量の1¢差を防ぐ）。
+  function cartTotals() {
+    var confirmed = 0, estimate = 0, hasUnknown = false;
+    cartItems().forEach(function (c) {
+      var p = c.p;
+      if (isEstimate(p)) {
+        var w = Number(p['目安重量kg']);
+        if (isFinite(w) && w > 0) { estimate += round2(c.qty * w * p.price_value_USD); }
+        else { hasUnknown = true; }
+      } else { confirmed += round2(c.qty * p.price_value_USD); }
+    });
+    return { confirmed: round2(confirmed), estimate: round2(estimate), hasUnknown: hasUnknown,
+      hasEstimate: (estimate > 0 || hasUnknown) };
+  }
+  // 単一値（カートバッジ/バー用）＝確定分＋目安分の合算。
+  function cartTotal() { var t = cartTotals(); return round2(t.confirmed + t.estimate); }
   function cartCount() { return cartItems().length; }
+
+  // 合計ブロック（目安があれば2段表示・A13-2表示ルール）
+  function totalBlockHtml() {
+    var t = cartTotals();
+    if (!t.hasEstimate) {
+      return '<div class="cart-total"><span class="cart-total__label">' + esc(T.t('total', state.lang)) + '</span>' +
+        '<span class="cart-total__value num" id="cartTotalValue">' + money(t.confirmed) + '</span></div>';
+    }
+    var estStr = (t.estimate > 0)
+      ? esc(T.t('approx', state.lang, { x: money(t.estimate) }))
+      : esc(T.t('finalWeight', state.lang));
+    return '<div class="cart-total cart-total--split">' +
+      '<div class="cart-total__row"><span class="cart-total__label">' + esc(T.t('confirmedPortion', state.lang)) + '</span>' +
+      '<span class="cart-total__value num">' + money(t.confirmed) + '</span></div>' +
+      '<div class="cart-total__row"><span class="cart-total__label">' + esc(T.t('estimate', state.lang)) + '</span>' +
+      '<span class="cart-total__value num est">' + estStr + '</span></div>' +
+      '<div class="cart-total__hint">' + esc(T.t('estimateHint', state.lang)) + '</div></div>';
+  }
+
+  // 希望kgメモ欄（メモ欄=TRUE の商品のみ・カート明細・任意入力・A13-5）
+  function memoFieldHtml(p, c) {
+    var label = p['メモ欄ラベル'] || T.t('preferredKg', state.lang);
+    return '<div class="cart-line__memo"><label class="cart-line__memo-label">' + esc(label) + '</label>' +
+      '<input type="text" class="cart-line__memo-input" data-memo="' + esc(p['商品ID']) + '" value="' + esc(c.memo || '') +
+      '" placeholder="' + esc(T.t('preferredKg', state.lang)) + '" /></div>';
+  }
 
   function updateCartBar() {
     var n = cartCount();
@@ -538,21 +682,33 @@
     }
     for (var i = 0; i < items.length; i++) {
       var c = items[i], p = c.p;
-      var amt = round2(c.qty * p.price_value_USD);
+      var est = isEstimate(p);
+      var w = Number(p['目安重量kg']);
+      var amtHtml;
+      if (est && isFinite(w) && w > 0) {
+        amtHtml = '<div class="cart-line__amount num est">' + esc(T.t('approx', state.lang, { x: money(round2(c.qty * w * p.price_value_USD)) })) + '</div>';
+      } else if (est) {
+        amtHtml = '<div class="cart-line__amount est-note">' + esc(T.t('finalWeight', state.lang)) + '</div>';
+      } else {
+        amtHtml = '<div class="cart-line__amount num">' + money(round2(c.qty * p.price_value_USD)) + '</div>';
+      }
+      var unitPriceStr = est ? (money(p.price_value_USD) + ' / kg · ' + esc(T.t('finalWeight', state.lang)))
+        : (money(p.price_value_USD) + ' / ' + esc(unitLabel(p, state.lang)));
       var maxNote = (p.stockTracked && typeof p['残数'] === 'number' && c.qty >= p['残数'])
         ? '<span class="cart-line__max">' + esc(T.t('max', state.lang, { n: p['残数'] })) + '</span>' : '';
+      var memoField = p['メモ欄'] ? memoFieldHtml(p, c) : '';
       html += '<div class="cart-line" data-id="' + esc(p['商品ID']) + '">' +
         '<div><div class="cart-line__name">' + esc(displayName(p)) + '</div>' +
-        '<div class="cart-line__unitprice">' + money(p.price_value_USD) + ' / ' + esc(T.unit(p.order_unit, state.lang)) + '</div>' +
-        '<div class="cart-line__ctrl"><div class="stepper" data-step="' + (T.unitIsDecimal(p.order_unit) ? 0.5 : 1) + '">' +
+        '<div class="cart-line__unitprice">' + unitPriceStr + '</div>' +
+        '<div class="cart-line__ctrl"><div class="stepper" data-step="' + stepOf(p) + '">' +
         '<button type="button" class="stepper__btn" data-act="dec">−</button>' +
         '<input class="stepper__val num" data-qty type="text" inputmode="decimal" value="' + c.qty + '" />' +
         '<button type="button" class="stepper__btn" data-act="inc">＋</button></div>' +
-        '<button type="button" class="cart-line__remove" data-remove="' + esc(p['商品ID']) + '">✕</button>' + maxNote + '</div></div>' +
-        '<div class="cart-line__amount num">' + money(amt) + '</div></div>';
+        '<button type="button" class="cart-line__remove" data-remove="' + esc(p['商品ID']) + '">✕</button>' + maxNote + '</div>' +
+        memoField + '</div>' +
+        amtHtml + '</div>';
     }
-    html += '<div class="cart-total"><span class="cart-total__label">' + esc(T.t('total', state.lang)) + '</span>' +
-      '<span class="cart-total__value" id="cartTotalValue">' + money(cartTotal()) + '</span></div>';
+    html += totalBlockHtml();
     html += '<button type="button" class="btn btn--order btn--lg" id="checkoutBtn">' + esc(T.t('checkout', state.lang)) + '</button>';
     els.main.innerHTML = html;
 
@@ -564,13 +720,16 @@
       var st = line.querySelector('.stepper');
       var input = st.querySelector('[data-qty]');
       var step = parseFloat(st.getAttribute('data-step')) || 1;
+      var floor = floorQty(p);
       function set(v) { var q = clampQty(p, v); state.cart[id].qty = q; renderCart(); updateCartBar(); }
       st.querySelector('[data-act="dec"]').addEventListener('click', function () {
-        var q = (parseFloat(input.value) || step) - step; if (q < step) { removeFromCart(id); return; } set(q);
+        var q = (parseFloat(input.value) || step) - step; if (q < floor) { removeFromCart(id); return; } set(q);
       });
       st.querySelector('[data-act="inc"]').addEventListener('click', function () { set((parseFloat(input.value) || 0) + step); });
       input.addEventListener('change', function () { set(parseFloat(input.value)); });
       line.querySelector('[data-remove]').addEventListener('click', function () { removeFromCart(id); });
+      var memoInput = line.querySelector('[data-memo]');
+      if (memoInput) { memoInput.addEventListener('input', function () { state.cart[id].memo = memoInput.value; }); }
     });
   }
 
@@ -608,15 +767,21 @@
     var items = cartItems();
     var rows = '';
     for (var i = 0; i < items.length; i++) {
-      var c = items[i];
-      rows += '<div class="summary-list__row"><span>' + esc(displayName(c.p)) + ' × ' + fmtQty(c.qty) + ' ' + esc(T.unit(c.p.order_unit, state.lang)) +
-        '</span><span class="summary-list__amt">' + money(round2(c.qty * c.p.price_value_USD)) + '</span></div>';
+      var c = items[i], p = c.p;
+      var est = isEstimate(p);
+      var w = Number(p['目安重量kg']);
+      var amtStr;
+      if (est && isFinite(w) && w > 0) { amtStr = esc(T.t('approx', state.lang, { x: money(round2(c.qty * w * p.price_value_USD)) })); }
+      else if (est) { amtStr = esc(T.t('finalWeight', state.lang)); }
+      else { amtStr = money(round2(c.qty * p.price_value_USD)); }
+      var memoStr = (p['メモ欄'] && c.memo) ? '<span class="summary-list__memo">（' + esc((p['メモ欄ラベル'] || T.t('preferredKg', state.lang)) + ': ' + c.memo) + '）</span>' : '';
+      rows += '<div class="summary-list__row"><span>' + esc(displayName(p)) + ' × ' + fmtQty(c.qty) + ' ' + esc(unitLabel(p, state.lang)) + memoStr +
+        '</span><span class="summary-list__amt' + (est ? ' est' : '') + '">' + amtStr + '</span></div>';
     }
     var deliver = state.round ? '<div class="deliver-note">' + esc(T.t('deliveryOn', state.lang, { date: state.round.delivery_date })) + '</div>' : '';
     return '<h2 class="sheet__title">' + esc(T.t('step1Title', state.lang)) + '</h2>' +
       '<div class="summary-list">' + rows + '</div>' + deliver +
-      '<div class="cart-total"><span class="cart-total__label">' + esc(T.t('total', state.lang)) + '</span>' +
-      '<span class="cart-total__value num">' + money(cartTotal()) + '</span></div>' +
+      totalBlockHtml() +
       '<div class="step-actions"><button type="button" class="btn btn--marine btn--lg" id="toStep2">' + esc(T.t('next', state.lang)) + '</button></div>';
   }
 
@@ -658,7 +823,11 @@
     var btn = document.getElementById('confirmBtn');
     setBtnBusy(btn, true);
 
-    var items = cartItems().map(function (c) { return { '商品ID': c.p['商品ID'], '数量': c.qty }; });
+    var items = cartItems().map(function (c) {
+      var item = { '商品ID': c.p['商品ID'], '数量': c.qty };
+      if (c.p['メモ欄'] && c.memo) { item['メモ'] = c.memo; } // 希望kgメモ（任意・A13-5）
+      return item;
+    });
     Api.placeOrder({ code: code, idempotencyKey: state.idemKey, orderer: state.orderer, items: items })
       .then(handleOrderResponse)
       .catch(function () { setBtnBusy(btn, false); toast('error', T.t('loadError', state.lang)); });
@@ -696,6 +865,11 @@
         loadCatalog(); // 在庫表示を更新
         state.view = 'cart';
         break;
+      case 'min_qty':
+        // A13-4：最低注文数量未満（サーバ再検証）。平易文言＋カートへ戻す。
+        toast('warning', T.t('minQtyRejected', state.lang, { n: (res['最低'] != null ? res['最低'] : ''), unit: esc(res['単位'] || '') }));
+        state.view = 'cart'; render();
+        break;
       case 'closed':
       case 'not_open':
       case 'no_round':
@@ -722,6 +896,16 @@
     catch (e) { return ''; }
   }
 
+  // 受領カードの合計表示（目安分があれば確定分＋お見積りに分ける・A13-2）
+  function resultTotalHtml(r) {
+    if (Number(r['目安合計_USD']) > 0) {
+      return esc(T.t('confirmedPortion', state.lang)) + ': ' + money(r['確定合計_USD']) + '<br/>' +
+        esc(T.t('estimate', state.lang)) + ': ' + esc(T.t('approx', state.lang, { x: money(r['目安合計_USD']) })) + '<br/>' +
+        '<span class="est-note">' + esc(T.t('estimateHint', state.lang)) + '</span>';
+    }
+    return esc(T.t('total', state.lang)) + ': ' + money(r['合計_USD']);
+  }
+
   // ---------------------------------------------------------------------------
   // 結果カード（§7-5）
   // ---------------------------------------------------------------------------
@@ -734,7 +918,7 @@
       '<div class="result-card__no">' + esc(r['注文番号'] || '') + '</div>' +
       '<div class="result-card__meta">' +
       (r.delivery_date ? esc(T.t('deliveryLabel', state.lang)) + ': ' + esc(r.delivery_date) + '<br/>' : '') +
-      esc(T.t('total', state.lang)) + ': ' + money(r['合計_USD']) + '</div>' +
+      resultTotalHtml(r) + '</div>' +
       '<div class="result-card__actions">' +
       '<button type="button" class="btn btn--marine btn--lg" id="resHistory">' + esc(T.t('viewHistory', state.lang)) + '</button>' +
       '<button type="button" class="btn btn--secondary" id="resContinue">' + esc(T.t('continueShopping', state.lang)) + '</button>' +
@@ -801,11 +985,22 @@
   // ---------------------------------------------------------------------------
   function findProductById(id) { for (var i = 0; i < state.products.length; i++) { if (String(state.products[i]['商品ID']) === String(id)) { return state.products[i]; } } return null; }
   function catKeyOf(p) {
-    var c = String(p.category || '').trim();
+    // A13-3：表示カテゴリ（養殖鮮魚分割・サーバ導出）を優先。無ければ元カテゴリ。
+    var c = String(p['表示カテゴリ'] || p.category || '').trim();
     if (!c) { return 'その他'; }
     for (var i = 0; i < T.CATEGORIES.length; i++) { if (T.CATEGORIES[i].key === c) { return c; } }
     return 'その他';
   }
+  // A13：表示単位（設定_注文単位で上書き済み）→ 言語別ラベル。無ければカタログ order_unit。
+  function unitLabel(p, lang) { return T.unit(p['表示単位'] || p.order_unit, lang); }
+  // 数量ステップ：注文単位が小数(kg)なら0.5、それ以外(個/pack/匹)は1。
+  function stepOf(p) { return T.unitIsDecimal(p['注文単位'] || p.order_unit) ? 0.5 : 1; }
+  // 最低注文数量（0＝指定なし）。
+  function minQtyOf(p) { var m = Number(p['最低注文数量'] || 0); return (isFinite(m) && m > 0) ? m : 0; }
+  // 実効下限（ステップと最低数量の大きい方）＝ステッパの初期値・下限。
+  function floorQty(p) { var s = stepOf(p); var m = minQtyOf(p); return Math.max(s, m || s); }
+  // 実重量待ち（kg単価×個数注文）か。
+  function isEstimate(p) { return String(p['金額確定区分'] || '確定') === '実重量待ち'; }
   function money(n) { return '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function round2(n) { return Math.round((Number(n) + Number.EPSILON) * 100) / 100; }
   function fmtQty(q) { return (Math.round(q) === q) ? String(q) : String(q); }

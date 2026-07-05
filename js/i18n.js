@@ -94,7 +94,18 @@ window.I18N = (function () {
     reserveViaTelegram: { ja: '予約は現在Telegramで受け付けています', en: 'Reservations are currently handled via Telegram.' },
 
     // 予約（機能フラグOFF）
-    reserveDisabled: { ja: '予約は現在Telegramで受け付けています', en: 'Reservations are currently handled via Telegram.' }
+    reserveDisabled: { ja: '予約は現在Telegramで受け付けています', en: 'Reservations are currently handled via Telegram.' },
+
+    // A13（フェーズ1.1）：注文単位・最低数量・目安金額・メモ
+    minFrom: { ja: '最低 {n}{unit} から', en: 'Min. {n} {unit}' },
+    approx: { ja: '約 {x}', en: 'Approx. {x}' },
+    finalWeight: { ja: '重量は出荷時確定', en: 'Final weight confirmed at shipping' },
+    preferredKg: { ja: '希望kg（任意）', en: 'Preferred weight in kg (optional)' },
+    estimate: { ja: 'お見積り', en: 'Estimate' },
+    confirmedPortion: { ja: '確定分', en: 'Confirmed' },
+    estimateHint: { ja: '重量確定後に金額が確定します', en: 'Amount is finalized after weight is confirmed' },
+    chooseSize: { ja: 'サイズを選ぶ', en: 'Choose size' },
+    minQtyRejected: { ja: 'この商品は最低 {n}{unit} からご注文いただけます', en: 'This item requires a minimum of {n} {unit}' }
   };
 
   // 注文ステータス（A3§5・§7-6 の日英・色）
@@ -113,6 +124,7 @@ window.I18N = (function () {
     { key: 'うに', ja: 'うに', en: 'Sea Urchin', tint: '#F3E7C9' },
     { key: 'マグロ', ja: 'マグロ', en: 'Tuna', tint: '#F7E1D9' },
     { key: '鮮魚', ja: '鮮魚', en: 'Fresh Fish', tint: '#E1EDEE' },
+    { key: '養殖鮮魚', ja: '養殖鮮魚', en: 'Farmed Fish', tint: '#DCE9E6' },
     { key: '貝類', ja: '貝類', en: 'Shellfish', tint: '#EFEAE0' },
     { key: '牡蠣', ja: '牡蠣', en: 'Oyster', tint: '#E9ECEA' },
     { key: '魚卵', ja: '魚卵', en: 'Fish Roe', tint: '#F6E9D6' },
@@ -136,6 +148,7 @@ window.I18N = (function () {
     'pic': { ja: '尾', en: 'pc', decimal: false },
     'p': { ja: '個', en: 'pc', decimal: false },
     'pack': { ja: 'パック', en: 'pack', decimal: false },
+    '匹': { ja: '匹', en: 'pc', decimal: false },
     '本': { ja: '本', en: 'pc', decimal: false },
     '個': { ja: '個', en: 'pc', decimal: false },
     'ヶ': { ja: '個', en: 'pc', decimal: false },
