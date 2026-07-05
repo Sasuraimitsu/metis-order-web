@@ -355,7 +355,8 @@
     var nameEn = first.name_en ? '<div class="card__name-en">' + esc(first.name_en) + '</div>' : '';
     var options = members.map(function (p, i) {
       var so = (p.stockTracked && p['売切れ']) ? ' (' + T.t('soldOut', state.lang) + ')' : '';
-      var szLabel = (p.size ? p.size : ('#' + (i + 1))) + '  ' + money(p.price_value_USD) + so;
+      var formLbl = formLabel(p); // 形態まとめ時に選択肢へ形態名も表示（サイズのみまとめでは同一）
+      var szLabel = (formLbl ? formLbl + ' ' : '') + (p.size ? p.size : ('#' + (i + 1))) + '  ' + money(p.price_value_USD) + so;
       return '<option value="' + esc(p['商品ID']) + '">' + esc(szLabel) + '</option>';
     }).join('');
     return '<div class="card card--variant" data-id="' + esc(first['商品ID']) + '">' +
@@ -407,10 +408,14 @@
   }
   function specLine(p) {
     var bits = [];
+    var formLbl = formLabel(p);
+    if (formLbl) { bits.push(formLbl); } // 形態（セミドレス/ドレス/フィーレ 等・A13追補）
     if (p.origin) { bits.push(p.origin); }
     if (p.size) { bits.push(p.size); }
     return bits.join(' / ');
   }
+  // 形態（form）の表示名（言語別・サーバ導出。無ければ空）。
+  function formLabel(p) { return (state.lang === 'en') ? (p['form表示_en'] || '') : (p['form表示_ja'] || ''); }
 
   // プレート内側（写真 or カテゴリ・プレート）。読込失敗時は data 属性からプレートへ戻す（§8-3）。
   function plateInner(p, glyphCls) {
@@ -556,6 +561,7 @@
       (p.name_en ? '<div class="detail__name-en">' + esc(state.lang === 'en' ? (p.name_ja || '') : p.name_en) + '</div>' : '') +
       '<div class="detail__meta">' +
       '<span class="detail__cat-chip" style="background:' + (meta.tint || '#eee') + '">' + esc(meta[state.lang] || meta.ja) + '</span>' +
+      (formLabel(p) ? '<span>' + esc(formLabel(p)) + '</span>' : '') +
       (p.origin ? '<span>' + esc(p.origin) + '</span>' : '') + (p.size ? '<span>' + esc(p.size) + '</span>' : '') +
       '</div>' +
       '<div class="detail__price"><span class="card__price-underline">' + money(p.price_value_USD) + '</span>' +
