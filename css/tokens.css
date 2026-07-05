@@ -1,0 +1,75 @@
+/*
+ * tokens.css — B1 デザイントークン（§14 の一覧をそのままCSS変数化）
+ *   implementer はハードコードせず var(--...) で参照する。値は B1 §2/§3/§4/§5 の確定値。
+ */
+:root {
+  /* Color — Brand（§2-1） */
+  --color-brand-marine: #0E3A42;
+  --color-brand-marine-deep: #08272D;
+  --color-brand-marine-tint: #E7F0F0;
+  --color-accent-coral: #BF4D2A;
+  --color-accent-coral-tint: #FBEBE4;
+  --color-accent-coral-press: #A63F1F; /* §6-1 押下 */
+
+  /* Color — Neutral（§2-2） */
+  --color-text-primary: #16232A;
+  --color-text-secondary: #54636B;
+  --color-text-muted: #7C8A93;
+  --color-text-ondark: #FFFFFF;
+  --color-bg-page: #F5F7F7;
+  --color-bg-surface: #FFFFFF;
+  --color-border-default: #DCE3E4;
+  --color-border-strong: #AEB9BC;
+  --color-disabled-bg: #C7CED0; /* §6-1 無効ボタン */
+
+  /* Color — Status（§2-3） */
+  --color-fresh: #1F7A5A;
+  --color-fresh-tint: #E2F1EA;
+  --color-warning: #B5740A;
+  --color-warning-tint: #FBF0DC;
+  --color-danger: #C0392B;
+  --color-danger-tint: #FBE6E3;
+  --color-info: #1C6E8C;
+  --color-info-tint: #E3EFF3;
+
+  /* Radius（§5） */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+
+  /* Space — 4pxグリッド（§4-1） */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* Shadow（§5） */
+  --shadow-sm: 0 1px 2px rgba(8, 39, 45, 0.08);
+  --shadow-md: 0 4px 14px rgba(8, 39, 45, 0.12);
+  --shadow-focus: 0 0 0 3px rgba(28, 110, 140, 0.40);
+
+  /* Type — フォント（§3-1） */
+  --font-ui: 'Noto Sans JP', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto,
+    'Hiragino Sans', 'Yu Gothic UI', sans-serif;
+  --font-num: 'Inter', 'Roboto Mono', 'DejaVu Sans Mono', monospace;
+
+  /* Type scale（§3-2）— size / weight / line-height */
+  --type-h1-size: 24px;   --type-h1-weight: 700;  --type-h1-lh: 1.3;
+  --type-h2-size: 20px;   --type-h2-weight: 700;  --type-h2-lh: 1.35;
+  --type-h3-size: 17px;   --type-h3-weight: 700;  --type-h3-lh: 1.4;
+  --type-nameen-size: 14px; --type-nameen-weight: 500; --type-nameen-lh: 1.35;
+  --type-body-size: 16px; --type-body-weight: 400; --type-body-lh: 1.6;
+  --type-bodystrong-weight: 600;
+  --type-small-size: 13px; --type-small-weight: 400; --type-small-lh: 1.5;
+  --type-caption-size: 11px; --type-caption-weight: 400; --type-caption-lh: 1.45;
+  --type-price-size: 20px; --type-price-weight: 700; --type-price-lh: 1.2;
+  --type-price-lg-size: 28px; --type-price-lg-weight: 700; --type-price-lg-lh: 1.2;
+  --type-badge-size: 12px; --type-badge-weight: 600; --type-badge-lh: 1.2;
+
+  /* レイアウト最大幅（§4-2 lg） */
+  --content-max: 1200px;
+}
