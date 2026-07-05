@@ -380,6 +380,7 @@
       '<div class="card__plate" data-open="' + esc(p['商品ID']) + '" data-cat="' + esc(catKeyOf(p)) + '" data-glyphcls="card__plate-glyph" style="background:' + (meta.tint || 'var(--color-brand-marine-tint)') + '">' +
       plate + (badge ? '<span class="card__badge">' + badge + '</span>' : '') + '</div>' +
       '<div class="card__name-ja" data-open="' + esc(p['商品ID']) + '">' + esc(displayName(p)) + '</div>' + nameEn +
+      variantSubtitleHtml(p, 'card__subtitle') +
       (spec ? '<div class="card__spec">' + esc(spec) + '</div>' : '') +
       minFromHtml(p) + priceBlockHtml(p) + action + '</div>';
   }
@@ -407,15 +408,25 @@
     return p.name_ja || p.name_en || '';
   }
   function specLine(p) {
+    // 形態名は spec 行ではなくサブタイトル（商品番号＋形態名）で見せる（重複回避・team lead確定）。
     var bits = [];
-    var formLbl = formLabel(p);
-    if (formLbl) { bits.push(formLbl); } // 形態（セミドレス/ドレス/フィーレ 等・A13追補）
     if (p.origin) { bits.push(p.origin); }
     if (p.size) { bits.push(p.size); }
     return bits.join(' / ');
   }
   // 形態（form）の表示名（言語別・サーバ導出。無ければ空）。
   function formLabel(p) { return (state.lang === 'en') ? (p['form表示_en'] || '') : (p['form表示_ja'] || ''); }
+  // 形態を持つ商品のサブタイトル「商品番号＋形態名」（form無しは空）。例 ja「K150-SD・セミドレス」/ en「K150-SD · Semi-dressed」
+  function variantSubtitle(p) {
+    var lbl = formLabel(p);
+    if (!lbl) { return ''; }
+    var sep = (state.lang === 'en') ? ' · ' : '・';
+    return String(p['商品ID'] || '') + sep + lbl;
+  }
+  function variantSubtitleHtml(p, cls) {
+    var s = variantSubtitle(p);
+    return s ? '<div class="' + cls + '">' + esc(s) + '</div>' : '';
+  }
 
   // プレート内側（写真 or カテゴリ・プレート）。読込失敗時は data 属性からプレートへ戻す（§8-3）。
   function plateInner(p, glyphCls) {
@@ -559,9 +570,9 @@
       plateInner(p, 'sheet__plate-glyph') + '</div>' +
       '<div class="detail__name-ja">' + esc(displayName(p)) + '</div>' +
       (p.name_en ? '<div class="detail__name-en">' + esc(state.lang === 'en' ? (p.name_ja || '') : p.name_en) + '</div>' : '') +
+      variantSubtitleHtml(p, 'detail__subtitle') +
       '<div class="detail__meta">' +
       '<span class="detail__cat-chip" style="background:' + (meta.tint || '#eee') + '">' + esc(meta[state.lang] || meta.ja) + '</span>' +
-      (formLabel(p) ? '<span>' + esc(formLabel(p)) + '</span>' : '') +
       (p.origin ? '<span>' + esc(p.origin) + '</span>' : '') + (p.size ? '<span>' + esc(p.size) + '</span>' : '') +
       '</div>' +
       '<div class="detail__price"><span class="card__price-underline">' + money(p.price_value_USD) + '</span>' +

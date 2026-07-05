@@ -371,3 +371,10 @@ button { font-family: inherit; cursor: pointer; }
   background: var(--color-bg-surface); color: var(--color-text-primary);
 }
 .card__variant-select:focus { outline: none; border: 2px solid var(--color-info); box-shadow: var(--shadow-focus); }
+
+/* 形態バリアントのサブタイトル（商品番号＋形態名・控えめ・A13追補） */
+.card__subtitle, .detail__subtitle {
+  font-size: var(--type-small-size); color: var(--color-text-secondary);
+  margin: 2px 0 0; letter-spacing: 0.01em;
+}
+.detail__subtitle { margin-top: var(--space-1); }
