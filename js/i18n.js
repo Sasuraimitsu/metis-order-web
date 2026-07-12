@@ -26,14 +26,17 @@ window.I18N = (function () {
     accessError: { ja: 'アクセスが確認できません。会社リンクから開き直してください。', en: 'Access could not be verified. Please reopen your company link.' },
     expired: { ja: 'リンクの有効期限が切れています。担当者へ再発行をご依頼ください。', en: 'Your link has expired. Please ask your contact to reissue it.' },
 
-    // 局面バナー（§10-1・確定文言。{order_date} のみ差し込み。時刻は B1 の確定文言どおり literal）
-    banner2: { ja: '閲覧・ご予約のみ受付中。発注は {order_date} の 13:00 開始', en: 'Browsing & reservations only. Ordering opens 13:00 on {order_date}' },
-    banner3: { ja: '本日は発注日です。価格確定後（9:00〜）に発注受付は13:00開始', en: 'Order day. Prices set at 9:00; ordering opens 13:00' },
-    banner4: { ja: '価格確定済。発注受付は 13:00 開始', en: 'Prices confirmed. Ordering opens at 13:00' },
-    banner5: { ja: '発注受付中（本日 23:00 締切）', en: 'Ordering open — closes 23:00 today' },
+    // 局面バナー（B1追補§6・3状態に置き換え。時刻は round.orderOpenTime/closeTime を差し込む＝ハードコード禁止）
+    banner2: { ja: '本日は発注日です。発注受付は{openTime}開始（価格確定・新商品は順次追加中）', en: "Today's the ordering day. Ordering opens at {openTime} (prices and new items are being added)" },
+    banner5: { ja: '発注受付中（本日{closeTime}締切）', en: 'Ordering open — closes {closeTime} today' },
+    // 締切後〜締めバッチ切替までの短い窓（局面⑥）。締めが遅延しても「受付中」と誤表示しない
     banner6: { ja: '本日の発注受付は終了しました', en: 'Ordering has closed for today' },
-    banner1: { ja: '現在このカタログはご利用いただけません', en: 'This catalog is currently unavailable' },
     closesIn: { ja: '締切まで {t}', en: 'Closes in {t}' },
+    // 参考表示モードの固定バナー（B1追補§4-1。{date}/{openTime} を差し込む）
+    bannerReference: {
+      ja: '次回カタログ準備中／前回の品揃えを参考表示中／次回発注日: {date} {openTime}〜',
+      en: "Next catalog in preparation / Showing last round's lineup for reference / Next ordering opens {date} at {openTime}"
+    },
 
     // 検索・絞り込み（§9-2）
     searchPlaceholder: { ja: '商品を検索（名前・産地）', en: 'Search by name or origin' },
@@ -105,7 +108,21 @@ window.I18N = (function () {
     confirmedPortion: { ja: '確定分', en: 'Confirmed' },
     estimateHint: { ja: '重量確定後に金額が確定します', en: 'Amount is finalized after weight is confirmed' },
     chooseSize: { ja: 'サイズを選ぶ', en: 'Choose size' },
-    minQtyRejected: { ja: 'この商品は最低 {n}{unit} からご注文いただけます', en: 'This item requires a minimum of {n} {unit}' }
+    minQtyRejected: { ja: 'この商品は最低 {n}{unit} からご注文いただけます', en: 'This item requires a minimum of {n} {unit}' },
+
+    // ASK表示・参考表示モード（B1追補・確定文言。意訳しない）
+    askBadge: { ja: '価格未定', en: 'Price TBA' },
+    askNote: { ja: '確定次第お知らせします', en: "We'll notify you once priced" },
+    askDetailNote: {
+      ja: '価格が確定次第、この画面とカタログでお知らせします。ご注文は価格確定後に可能になります。',
+      en: "We'll show the confirmed price here and in the catalog once it's set. Ordering will be available once the price is confirmed."
+    },
+    viewDetails: { ja: 'くわしく見る ›', en: 'View details ›' },
+    awaitingPrice: { ja: '価格確定待ち', en: 'Awaiting price' },
+    previewBadge: { ja: '参考表示', en: 'Preview' },
+    previewNote: { ja: '現在ご注文いただけません', en: 'Not orderable right now' },
+    newBadge: { ja: '新着', en: 'New' },
+    pricedBadge: { ja: '価格確定', en: 'Priced' }
   };
 
   // 注文ステータス（A3§5・§7-6 の日英・色）

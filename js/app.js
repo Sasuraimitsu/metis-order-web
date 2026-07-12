@@ -12,10 +12,16 @@
   // ---------------------------------------------------------------------------
   var state = {
     lang: 'ja',
+    mode: 'live',        // live | reference | none（B1追補・doGet catalog の mode。旧応答は live 扱い）
     round: null,
     reserveEnabled: false,
     customer: {},
     products: [],
+    askProducts: [],     // ASK品（価格未定・注文UIなし・B1追補§2）
+    reference: null,     // 参考表示中の元回情報 {回ID, order_date, delivery_date}（B1追補§4）
+    nextOrderDate: '',
+    nextOrderOpenTime: '',
+    nextCloseTime: '',
     categoryNotes: {},
     cart: {},            // {商品ID: {p, qty}}
     view: 'catalog',     // catalog | cart | checkout | result | history
@@ -83,11 +89,27 @@
         renderFatal(res && res.message ? res.message : T.t('accessError', state.lang), res && res.reason);
         return;
       }
-      state.round = res.round || null;
+      // ★mode 欠如＝旧レスポンス（ASK対応前）は live 扱いにフォールバック（B1追補・後方互換）。
+      state.mode = res.mode || 'live';
       state.reserveEnabled = !!res.reserveEnabled;
       state.customer = res.customer || {};
-      state.products = res.products || [];
       state.categoryNotes = res.categoryNotes || {};
+      state.askProducts = res.askProducts || [];
+
+      if (state.mode === 'reference') {
+        // 参考表示（週またぎ・B1追補§4）：round は無い。前回情報＋次回発注案内のみ。
+        state.round = null;
+        state.products = [];
+        state.reference = res.reference || null;
+        state.nextOrderDate = res.nextOrderDate || '';
+        state.nextOrderOpenTime = res.nextOrderOpenTime || '';
+        state.nextCloseTime = res.nextCloseTime || '';
+      } else {
+        state.round = res.round || null;
+        state.products = res.products || [];
+        state.reference = null;
+      }
+
       // 初回のみ、言語未設定なら顧客既定言語に寄せる（§3-4：初期値は 顧客.言語）
       if (!state.booted && !localStorage.getItem('metis_lang') && state.customer['言語']) {
         state.lang = state.customer['言語'] === 'en' ? 'en' : 'ja';
@@ -152,6 +174,7 @@
   // ---------------------------------------------------------------------------
   function render() {
     updateHeaderTitle();
+    updateHeaderVisibility();
     updateCartBar();
     if (state.view === 'catalog') { renderCatalog(); }
     else if (state.view === 'cart') { renderCart(); }
@@ -164,6 +187,12 @@
   function updateHeaderTitle() {
     var map = { catalog: 'headerCatalog', cart: 'headerCart', checkout: 'headerCheckout', result: 'headerCatalog', history: 'headerHistory' };
     els.title.textContent = T.t(map[state.view] || 'headerCatalog', state.lang);
+  }
+
+  // 参考表示モードはカートに追加できる導線が無いため、カートアイコンごと隠す（B1追補§4-3）。
+  function updateHeaderVisibility() {
+    var cartBtn = document.getElementById('cartBtn');
+    if (cartBtn) { cartBtn.hidden = (state.mode === 'reference'); }
   }
 
   function renderLoading() {
@@ -186,7 +215,9 @@
   function renderCatalog() {
     var html = '';
     html += bannerHtml();
-    if (!state.round) {
+    // 参考表示は round が無くても専用データ（reference/askProducts）で表示する（B1追補§4）。
+    // それ以外（mode:'none' や旧仕様の未公開等）で round も無ければ空表示。
+    if (state.mode !== 'reference' && !state.round) {
       html += '<div class="state-msg">' + esc(T.t('noCatalog', state.lang)) + '</div>';
       els.main.innerHTML = html;
       return;
@@ -199,7 +230,8 @@
       'placeholder="' + esc(T.t('searchPlaceholder', state.lang)) + '" value="' + esc(state.search) + '" /></div>';
     html += '<div class="chips" id="chips"></div>';
     html += '<div class="result-count" id="resultCount"></div>';
-    html += '<div id="catalogResults"></div>';
+    // 参考表示は全カード0.85透過（B1追補§4-2）。コンテナにクラスを付け、以降の再描画（chips切替等）でも保持する。
+    html += '<div id="catalogResults"' + (state.mode === 'reference' ? ' class="is-reference"' : '') + '></div>';
     els.main.innerHTML = html;
 
     var search = document.getElementById('searchInput');
@@ -209,19 +241,51 @@
     renderCatalogResults();
   }
 
+  // 局面バナー（B1追補§6・3状態：参考表示／公開・発注前／発注受付中）。
+  //   時刻は round.orderOpenTime/closeTime（または参考表示時は nextOrderOpenTime）を差し込む。ハードコード禁止。
   function bannerHtml() {
+    if (state.mode === 'reference') { return referenceBannerHtml(); }
     var r = state.round;
     if (!r) { return ''; }
-    var phase = r.phase;
-    var tone = (phase === '⑤') ? 'fresh' : (phase === '⑥') ? 'danger' : (phase === '①') ? 'danger' : 'info';
-    var key = { '①': 'banner1', '②': 'banner2', '③': 'banner3', '④': 'banner4', '⑤': 'banner5', '⑥': 'banner6' }[phase] || 'banner2';
-    var text = T.t(key, state.lang, { order_date: r.order_date });
+    // 局面⑥（締切後〜締めバッチによる切替まで。バッチ遅延時も含む）は「受付終了」を明示。
+    //   canOrder=false を一律「{openTime}開始」にすると締切後に開始予告を誤表示するため（レビュー中#3）。
+    if (r.phase === '⑥') {
+      return '<div class="phase-banner phase-banner--info"><span>' + esc(T.t('banner6', state.lang)) + '</span></div>';
+    }
+    var canOrder = !!r.canOrder;
+    var tone = canOrder ? 'fresh' : 'info';
+    var key = canOrder ? 'banner5' : 'banner2';
+    var text = canOrder
+      ? T.t(key, state.lang, { closeTime: r.closeTime || '' })
+      : T.t(key, state.lang, { openTime: r.orderOpenTime || '' });
     var count = '';
-    if (phase === '⑤') {
+    if (canOrder) {
       var rem = remainingToClose(r);
       if (rem) { count = '<span class="phase-banner__count">' + esc(T.t('closesIn', state.lang, { t: rem })) + '</span>'; }
     }
     return '<div class="phase-banner phase-banner--' + tone + '"><span>' + esc(text) + '</span>' + count + '</div>';
+  }
+
+  // 参考表示モードの固定バナー（B1追補§4-1）。
+  function referenceBannerHtml() {
+    var dateLabel = formatNextOrderDate_(state.nextOrderDate, state.lang);
+    var text = T.t('bannerReference', state.lang, { date: dateLabel, openTime: state.nextOrderOpenTime || '' });
+    return '<div class="phase-banner phase-banner--info"><span>' + esc(text) + '</span></div>';
+  }
+
+  // 'YYYY-MM-DD' → 日英の確定書式（ja: M月D日(日) / en: Jul 20 (Sun)）。年月日を数値分解して構築（UTC解釈のズレを避ける）。
+  function formatNextOrderDate_(dateStr, lang) {
+    var m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) { return String(dateStr || ''); }
+    var y = parseInt(m[1], 10), mo = parseInt(m[2], 10), d = parseInt(m[3], 10);
+    var wd = new Date(y, mo - 1, d).getDay();
+    if (lang === 'en') {
+      var monthsEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      var wdEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      return monthsEn[mo - 1] + ' ' + d + ' (' + wdEn[wd] + ')';
+    }
+    var wdJa = ['日', '月', '火', '水', '木', '金', '土'];
+    return mo + '月' + d + '日(' + wdJa[wd] + ')';
   }
 
   function remainingToClose(r) {
@@ -238,9 +302,13 @@
     } catch (e) { return ''; }
   }
 
+  // カタログ・参考表示を問わず「今表示され得る全品」（価格つき＋ASK）。B1追補§3-3：ASK品しか無いカテゴリもチップ対象。
+  function allVisibleItems() { return (state.products || []).concat(state.askProducts || []); }
+
   function presentCategoryKeys() {
     var set = {};
-    for (var i = 0; i < state.products.length; i++) { set[catKeyOf(state.products[i])] = true; }
+    var items = allVisibleItems();
+    for (var i = 0; i < items.length; i++) { set[catKeyOf(items[i])] = true; }
     var keys = [];
     for (var c = 0; c < T.CATEGORIES.length; c++) {
       if (T.CATEGORIES[c].key === 'all' || set[T.CATEGORIES[c].key]) { keys.push(T.CATEGORIES[c].key); }
@@ -271,10 +339,11 @@
     }
   }
 
+  // 結果件数・カテゴリ絞り込み・検索はASK品も対象にする（B1追補§3-3：ASK品も件数に含め、価格/在庫系フィルタは無いため素通し）。
   function filteredProducts() {
     var q = state.search.trim().toLowerCase();
     var cat = state.selectedCategory;
-    return state.products.filter(function (p) {
+    return allVisibleItems().filter(function (p) {
       if (cat !== 'all' && catKeyOf(p) !== cat) { return false; }
       if (q) {
         var hay = ((p.name_ja || '') + ' ' + (p.name_en || '') + ' ' + (p.origin || '')).toLowerCase();
@@ -322,14 +391,27 @@
     if (note && (note.ja || note.en)) {
       head += '<div class="cat-note"><span class="cat-note__icon">▲</span><span>' + esc(state.lang === 'en' ? (note.en || note.ja) : (note.ja || note.en)) + '</span></div>';
     }
+    // B1追補§3-1：カテゴリ内は価格つきを先・ASK品を後ろに寄せる（並び順自体は取込順のまま）。
+    var priced = items.filter(function (p) { return !p.ask; });
+    var askItems = items.filter(function (p) { return !!p.ask; });
     // A13：サイズバリアントはまとめカード（variantGroup）、それ以外は単品カード。
     var cards = '<div class="card-grid">';
-    var built = buildCards_(items);
+    var built = buildCards_(priced);
     for (var i = 0; i < built.length; i++) {
       cards += (built[i].kind === 'group') ? variantCardHtml(built[i].g.members) : cardHtml(built[i].p);
     }
+    if (askItems.length) {
+      // 価格つき商品と両方ある時だけサブ区切りを入れる（§3-2）。参考表示は全品ASKなので priced が空＝区切りなし。
+      if (priced.length) { cards += subDividerHtml(); }
+      for (var k = 0; k < askItems.length; k++) { cards += askCardHtml(askItems[k]); }
+    }
     cards += '</div>';
     return head + cards + '</div>';
+  }
+
+  // カテゴリ内サブ区切り「価格確定待ち / Awaiting price」（B1追補§3-2）。
+  function subDividerHtml() {
+    return '<div class="cat-subdivider"><span class="cat-subdivider__label">' + esc(T.t('awaitingPrice', state.lang)) + '</span></div>';
   }
 
   // 表示単位のカードを「単品」と「サイズまとめ（variantGroup）」に振り分ける（順序保持）。
@@ -372,17 +454,49 @@
     var meta = T.categoryMeta(catKeyOf(p));
     var soldout = !!(p.stockTracked && p['売切れ']);
     var plate = plateInner(p, 'card__plate-glyph');
-    var badge = stockBadgeHtml(p);
+    var badge_ = stockBadgeHtml(p);
+    var topLeft = topLeftBadgeHtml(p);
     var nameEn = p.name_en ? '<div class="card__name-en">' + esc(p.name_en) + '</div>' : '';
     var spec = specLine(p);
     var action = cardActionHtml(p, soldout);
     return '<div class="card' + (soldout ? ' is-soldout' : '') + '" data-id="' + esc(p['商品ID']) + '">' +
       '<div class="card__plate" data-open="' + esc(p['商品ID']) + '" data-cat="' + esc(catKeyOf(p)) + '" data-glyphcls="card__plate-glyph" style="background:' + (meta.tint || 'var(--color-brand-marine-tint)') + '">' +
-      plate + (badge ? '<span class="card__badge">' + badge + '</span>' : '') + '</div>' +
+      plate + topLeft + (badge_ ? '<span class="card__badge">' + badge_ + '</span>' : '') + '</div>' +
       '<div class="card__name-ja" data-open="' + esc(p['商品ID']) + '">' + esc(displayName(p)) + '</div>' + nameEn +
       variantSubtitleHtml(p, 'card__subtitle') +
       (spec ? '<div class="card__spec">' + esc(spec) + '</div>' : '') +
       minFromHtml(p) + priceBlockHtml(p) + action + '</div>';
+  }
+
+  // 左上バッジ「新着/価格確定」（B1追補§5）。coral禁止＝info色のみ。isNew/pricedNowはサーバ由来（無ければ非表示）。
+  //   ※base_codeバリアントまとめカード（variantCardHtml）への適用はB1追補§8オープン論点1につき未実装（実機確認待ち）。
+  function topLeftBadgeHtml(p) {
+    if (p.isNew) { return '<span class="card__badge card__badge--left">' + badge('info', T.t('newBadge', state.lang)) + '</span>'; }
+    if (p.pricedNow) { return '<span class="card__badge card__badge--left">' + badge('info', T.t('pricedBadge', state.lang)) + '</span>'; }
+    return '';
+  }
+
+  // ASKカード（B1追補§2）。価格・数量ステッパ・カート追加・予約ボタンは一切生成しない（非表示ではなく非存在）。
+  //   参考表示モード（state.mode==='reference'）ではバッジ/ノート文言と透過（§4-2）をコンテナ側で切り替える。
+  function askCardHtml(p) {
+    var meta = T.categoryMeta(catKeyOf(p));
+    var isRef = (state.mode === 'reference');
+    var plate = plateInner(p, 'card__plate-glyph');
+    var rightBadge = badge('info', isRef ? T.t('previewBadge', state.lang) : T.t('askBadge', state.lang));
+    // 参考表示は「新着」の概念が無い（前回の品揃えを眺めているだけ）ため、通常週のみ isNew を見る。
+    var leftBadge = (!isRef && p.isNew) ? '<span class="card__badge card__badge--left">' + badge('info', T.t('newBadge', state.lang)) + '</span>' : '';
+    var nameEn = p.name_en ? '<div class="card__name-en">' + esc(p.name_en) + '</div>' : '';
+    var spec = specLine(p);
+    var noteText = isRef ? T.t('previewNote', state.lang) : T.t('askNote', state.lang);
+    return '<div class="card card--ask" data-id="' + esc(p['商品ID']) + '">' +
+      '<div class="card__plate" data-open="' + esc(p['商品ID']) + '" data-cat="' + esc(catKeyOf(p)) + '" data-glyphcls="card__plate-glyph" style="background:' + (meta.tint || 'var(--color-brand-marine-tint)') + '">' +
+      plate + leftBadge + '<span class="card__badge">' + rightBadge + '</span></div>' +
+      '<div class="card__name-ja" data-open="' + esc(p['商品ID']) + '">' + esc(displayName(p)) + '</div>' + nameEn +
+      variantSubtitleHtml(p, 'card__subtitle') +
+      (spec ? '<div class="card__spec">' + esc(spec) + '</div>' : '') +
+      '<div class="card__ask-note">' + esc(noteText) + '</div>' +
+      '<button type="button" class="card__viewlink" data-open="' + esc(p['商品ID']) + '">' + esc(T.t('viewDetails', state.lang)) + '</button>' +
+      '</div>';
   }
 
   // A13：価格ブロック。実重量待ち（kg単価×個数）は「$X / kg」＋「重量は出荷時確定」注記。
@@ -556,34 +670,13 @@
   function openDetail(id) { state.detail = findProductById(id); renderDetailOverlay(); }
   function closeDetail() { state.detail = null; renderDetailOverlay(); }
 
+  function isAskProduct(p) { return !!(p && p.ask); }
+
   function renderDetailOverlay() {
     var existing = document.getElementById('overlayHost');
     if (!state.detail) { if (existing) { existing.remove(); } return; }
     var p = state.detail;
-    var meta = T.categoryMeta(catKeyOf(p));
-    var soldout = !!(p.stockTracked && p['売切れ']);
-    var note = state.categoryNotes[catKeyOf(p)];
-
-    var body = '<div class="sheet">' +
-      '<div class="sheet__head"><button type="button" class="sheet__back" id="detailBack">← ' + esc(T.t('back', state.lang)) + '</button></div>' +
-      '<div class="sheet__plate" data-cat="' + esc(catKeyOf(p)) + '" data-glyphcls="sheet__plate-glyph" style="background:' + (meta.tint || 'var(--color-brand-marine-tint)') + '">' +
-      plateInner(p, 'sheet__plate-glyph') + '</div>' +
-      '<div class="detail__name-ja">' + esc(displayName(p)) + '</div>' +
-      (p.name_en ? '<div class="detail__name-en">' + esc(state.lang === 'en' ? (p.name_ja || '') : p.name_en) + '</div>' : '') +
-      variantSubtitleHtml(p, 'detail__subtitle') +
-      '<div class="detail__meta">' +
-      '<span class="detail__cat-chip" style="background:' + (meta.tint || '#eee') + '">' + esc(meta[state.lang] || meta.ja) + '</span>' +
-      (p.origin ? '<span>' + esc(p.origin) + '</span>' : '') + (p.size ? '<span>' + esc(p.size) + '</span>' : '') +
-      '</div>' +
-      '<div class="detail__price"><span class="card__price-underline">' + money(p.price_value_USD) + '</span>' +
-      '<span class="unit"> / ' + esc(isEstimate(p) ? 'kg' : unitLabel(p, state.lang)) + '</span></div>' +
-      (isEstimate(p) ? '<div class="est-note">' + esc(T.t('finalWeight', state.lang)) + '</div>' : '') +
-      minFromHtml(p) +
-      '<div style="margin-top:var(--space-2)">' + stockBadgeHtml(p) + '</div>' +
-      (note && (note.ja || note.en) ? '<div class="cat-note" style="margin-top:var(--space-3)"><span class="cat-note__icon">▲</span><span>' +
-        esc(state.lang === 'en' ? (note.en || note.ja) : (note.ja || note.en)) + '</span></div>' : '') +
-      detailActionHtml(p, soldout) +
-      '</div>';
+    var body = isAskProduct(p) ? askDetailBodyHtml(p) : normalDetailBodyHtml(p);
 
     if (existing) { existing.innerHTML = body; } else {
       var ov = document.createElement('div');
@@ -604,6 +697,62 @@
     }
     var rBtn = host.querySelector('[data-reserve]');
     if (rBtn) { rBtn.addEventListener('click', function () { doReserve(p); }); }
+  }
+
+  // 通常商品の詳細シート本体（従来どおり・本体§7-2）。
+  function normalDetailBodyHtml(p) {
+    var meta = T.categoryMeta(catKeyOf(p));
+    var soldout = !!(p.stockTracked && p['売切れ']);
+    var note = state.categoryNotes[catKeyOf(p)];
+
+    return '<div class="sheet">' +
+      '<div class="sheet__head"><button type="button" class="sheet__back" id="detailBack">← ' + esc(T.t('back', state.lang)) + '</button></div>' +
+      '<div class="sheet__plate" data-cat="' + esc(catKeyOf(p)) + '" data-glyphcls="sheet__plate-glyph" style="background:' + (meta.tint || 'var(--color-brand-marine-tint)') + '">' +
+      plateInner(p, 'sheet__plate-glyph') + '</div>' +
+      '<div class="detail__name-ja">' + esc(displayName(p)) + '</div>' +
+      (p.name_en ? '<div class="detail__name-en">' + esc(state.lang === 'en' ? (p.name_ja || '') : p.name_en) + '</div>' : '') +
+      variantSubtitleHtml(p, 'detail__subtitle') +
+      '<div class="detail__meta">' +
+      '<span class="detail__cat-chip" style="background:' + (meta.tint || '#eee') + '">' + esc(meta[state.lang] || meta.ja) + '</span>' +
+      (p.origin ? '<span>' + esc(p.origin) + '</span>' : '') + (p.size ? '<span>' + esc(p.size) + '</span>' : '') +
+      '</div>' +
+      '<div class="detail__price"><span class="card__price-underline">' + money(p.price_value_USD) + '</span>' +
+      '<span class="unit"> / ' + esc(isEstimate(p) ? 'kg' : unitLabel(p, state.lang)) + '</span></div>' +
+      (isEstimate(p) ? '<div class="est-note">' + esc(T.t('finalWeight', state.lang)) + '</div>' : '') +
+      minFromHtml(p) +
+      '<div style="margin-top:var(--space-2)">' + stockBadgeHtml(p) + '</div>' +
+      (note && (note.ja || note.en) ? '<div class="cat-note" style="margin-top:var(--space-3)"><span class="cat-note__icon">▲</span><span>' +
+        esc(state.lang === 'en' ? (note.en || note.ja) : (note.ja || note.en)) + '</span></div>' : '') +
+      detailActionHtml(p, soldout) +
+      '</div>';
+  }
+
+  // ASK/参考品の詳細シート本体（B1追補§2-5）。価格行→案内ブロックに置換。数量・追加/予約ボタンは無し。
+  //   サイズ・形態選択は閲覧目的で残す想定だが、サーバはASK品にvariantGroupを付与しないため現状は選択UI自体が発生しない。
+  function askDetailBodyHtml(p) {
+    var meta = T.categoryMeta(catKeyOf(p));
+    var isRef = (state.mode === 'reference');
+    var badgeLabel = isRef ? T.t('previewBadge', state.lang) : T.t('askBadge', state.lang);
+    // 参考表示の詳細案内文は明文仕様が無いため、カードと同じ短文（現在ご注文いただけません）を流用（要オーケストレーター確認）。
+    var noteText = isRef ? T.t('previewNote', state.lang) : T.t('askDetailNote', state.lang);
+    var note = state.categoryNotes[catKeyOf(p)];
+
+    return '<div class="sheet">' +
+      '<div class="sheet__head"><button type="button" class="sheet__back" id="detailBack">← ' + esc(T.t('back', state.lang)) + '</button></div>' +
+      '<div class="sheet__plate" data-cat="' + esc(catKeyOf(p)) + '" data-glyphcls="sheet__plate-glyph" style="background:' + (meta.tint || 'var(--color-brand-marine-tint)') + '">' +
+      plateInner(p, 'sheet__plate-glyph') + '</div>' +
+      '<div class="detail__name-ja">' + esc(displayName(p)) + '</div>' +
+      (p.name_en ? '<div class="detail__name-en">' + esc(state.lang === 'en' ? (p.name_ja || '') : p.name_en) + '</div>' : '') +
+      variantSubtitleHtml(p, 'detail__subtitle') +
+      '<div class="detail__meta">' +
+      '<span class="detail__cat-chip" style="background:' + (meta.tint || '#eee') + '">' + esc(meta[state.lang] || meta.ja) + '</span>' +
+      (p.origin ? '<span>' + esc(p.origin) + '</span>' : '') + (p.size ? '<span>' + esc(p.size) + '</span>' : '') +
+      '</div>' +
+      '<div style="margin-top:var(--space-2)">' + badge('info', badgeLabel) + '</div>' +
+      '<div class="ask-advisory">' + esc(noteText) + '</div>' +
+      (note && (note.ja || note.en) ? '<div class="cat-note" style="margin-top:var(--space-3)"><span class="cat-note__icon">▲</span><span>' +
+        esc(state.lang === 'en' ? (note.en || note.ja) : (note.ja || note.en)) + '</span></div>' : '') +
+      '</div>';
   }
 
   function detailActionHtml(p, soldout) {
@@ -680,7 +829,8 @@
   function updateCartBar() {
     var n = cartCount();
     if (els.cartBadge) { els.cartBadge.hidden = (n === 0); els.cartBadge.textContent = n; }
-    var showBar = (n > 0 && state.view === 'catalog');
+    // 参考表示モードは固定フッタのカートバーも非表示（B1追補§4-3・カート導線が無いため）。
+    var showBar = (n > 0 && state.view === 'catalog' && state.mode !== 'reference');
     if (els.cartBar) { els.cartBar.hidden = !showBar; }
     if (showBar) {
       document.getElementById('cartBarTotal').textContent = money(cartTotal());
@@ -1000,7 +1150,14 @@
   // ---------------------------------------------------------------------------
   // 小物
   // ---------------------------------------------------------------------------
-  function findProductById(id) { for (var i = 0; i < state.products.length; i++) { if (String(state.products[i]['商品ID']) === String(id)) { return state.products[i]; } } return null; }
+  // ASK品は state.askProducts 側にいるため、通常商品で見つからなければそちらも探す（詳細オーバーレイ・カード共通）。
+  function findProductById(id) {
+    var i;
+    for (i = 0; i < state.products.length; i++) { if (String(state.products[i]['商品ID']) === String(id)) { return state.products[i]; } }
+    var asks = state.askProducts || [];
+    for (i = 0; i < asks.length; i++) { if (String(asks[i]['商品ID']) === String(id)) { return asks[i]; } }
+    return null;
+  }
   function catKeyOf(p) {
     // A13-3：表示カテゴリ（養殖鮮魚分割・サーバ導出）を優先。無ければ元カテゴリ。
     var c = String(p['表示カテゴリ'] || p.category || '').trim();
